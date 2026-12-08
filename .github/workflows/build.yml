@@ -1,0 +1,55 @@
+name: Gerar APK
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore: [ "**.md" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # O Android SDK já vem instalado no runner (ANDROID_HOME).
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Compilar
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease --console=plain 2>&1 | tee build.log
+
+      - name: Mostrar erros de compilação
+        if: failure()
+        run: |
+          { grep -E "^e: " build.log | head -60; grep -A15 "What went wrong" build.log | head -60; } > errors.txt || true
+          msg=$(sed -e 's/%/%25/g' errors.txt | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Erros::${msg}"
+
+      - name: Preparar o APK
+        run: cp app/build/outputs/apk/release/app-release.apk PoupaBateria.apk
+
+      - name: Guardar o APK no build
+        uses: actions/upload-artifact@v4
+        with:
+          name: PoupaBateria-apk
+          path: PoupaBateria.apk
+
+      - name: Publicar na página de Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Poupa Bateria 1.0.${{ github.run_number }}
+          body: Descarrega o ficheiro PoupaBateria.apk abaixo e abre-o no telemóvel para instalar.
+          files: PoupaBateria.apk

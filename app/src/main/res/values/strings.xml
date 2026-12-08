@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Poupa Bateria</string>
+    <string name="acc_desc">Só vê qual é a app que está aberta, para acordar as apps adormecidas quando as abres e voltar a adormecê-las quando sais. Não lê o conteúdo do ecrã.</string>
+</resources>
