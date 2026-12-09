@@ -134,7 +134,7 @@ class WatchService : AccessibilityService() {
             schedule(pkg, 5 * 60_000L)
             return
         }
-        if (pkg in Sleeper.playingPackages()) {
+        if (Sleeper.busyReason(this, pkg) != null) {
             schedule(pkg, PLAYING_RECHECK_MS) // está a tocar: deixa estar e volta a ver daqui a 1 min
             return
         }

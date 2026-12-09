@@ -204,7 +204,7 @@ private fun App() {
         scope.launch {
             val msg = withContext(Dispatchers.IO) {
                 Sleeper.manage(ctx, pkg)
-                if (pkg in Sleeper.playingPackages()) {
+                if (Sleeper.busyReason(ctx, pkg) != null) {
                     WatchService.instance?.schedule(pkg, 60_000)
                     "${Sleeper.label(ctx, pkg)} está a tocar — adormece quando parar."
                 } else if (Sleeper.sleep(ctx, pkg, "pediste")) {
@@ -476,8 +476,11 @@ private fun SleepingTab(s: Status, version: Int, onChanged: () -> Unit) {
                 busy = true
                 scope.launch {
                     withContext(Dispatchers.IO) {
-                        val playing = Sleeper.playingPackages()
-                        for (p in managed) if (p !in playing && !Sleeper.carFree(ctx, p)) Sleeper.sleep(ctx, p, "adormecer todas")
+                        for (p in managed) {
+                            if (Sleeper.carFree(ctx, p) || Sleeper.busyReason(ctx, p) != null) {
+                                WatchService.instance?.schedule(p, 60_000)
+                            } else Sleeper.sleep(ctx, p, "adormecer todas")
+                        }
                     }
                     busy = false
                     onChanged()

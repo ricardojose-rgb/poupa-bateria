@@ -128,6 +128,31 @@ object Sleeper {
         return true
     }
 
+    /**
+     * A app está a fazer alguma coisa que não se deve cortar? Devolve o motivo, ou null se pode dormir.
+     * Usa três sinais, porque basta um falhar para a música parar:
+     *  1) sessão multimédia a tocar; 2) som a sair dessa app; 3) serviço em primeiro plano ativo
+     *  (os leitores de música mantêm um enquanto tocam).
+     */
+    fun busyReason(c: Context, pkg: String): String? {
+        if (!Shell.safePkg(pkg)) return null
+        if (pkg in playingPackages()) return "a tocar"
+        if (audioActive(c, pkg)) return "som ativo"
+        val svc = Shell.run("dumpsys activity services $pkg")
+        if (!svc.ok && svc.out.isBlank()) return "sem confirmação" // na dúvida, não corta
+        if (svc.out.contains("isForeground=true")) return "serviço ativo"
+        return null
+    }
+
+    /** Há som a sair desta app agora? (lista de leitores de áudio do sistema) */
+    private fun audioActive(c: Context, pkg: String): Boolean {
+        val uid = runCatching { c.packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull() ?: return false
+        val out = Shell.run("dumpsys audio").out
+        return out.lineSequence().any { line ->
+            line.contains("u/pid:$uid/") && line.contains("state:started")
+        }
+    }
+
     /** Apps que estão agora a tocar (música, podcast…), pelo estado das sessões multimédia. */
     fun playingPackages(): Set<String> {
         val out = Shell.run("dumpsys media_session").out
