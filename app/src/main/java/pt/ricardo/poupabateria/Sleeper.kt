@@ -130,16 +130,19 @@ object Sleeper {
 
     /**
      * A app está a fazer alguma coisa que não se deve cortar? Devolve o motivo, ou null se pode dormir.
-     * Usa três sinais, porque basta um falhar para a música parar:
-     *  1) sessão multimédia a tocar; 2) som a sair dessa app; 3) serviço em primeiro plano ativo
-     *  (os leitores de música mantêm um enquanto tocam).
+     *  1) Som a sair da app agora -> está a tocar (sinal mais fiável).
+     *  2) A sessão multimédia diz o estado -> confia nela (a tocar = não corta; em pausa = pode dormir,
+     *     mesmo que o leitor mantenha o serviço ligado, como o Finamp faz).
+     *  3) Sem sessão multimédia -> serviço em primeiro plano ativo conta como ocupada.
+     *  Na dúvida (sem dados), não corta.
      */
     fun busyReason(c: Context, pkg: String): String? {
         if (!Shell.safePkg(pkg)) return null
-        if (pkg in playingPackages()) return "a tocar"
         if (audioActive(c, pkg)) return "som ativo"
+        val states = playbackStates() ?: return "sem confirmação"
+        states[pkg]?.let { playing -> return if (playing) "a tocar" else null }
         val svc = Shell.run("dumpsys activity services $pkg")
-        if (!svc.ok && svc.out.isBlank()) return "sem confirmação" // na dúvida, não corta
+        if (!svc.ok && svc.out.isBlank()) return "sem confirmação"
         if (svc.out.contains("isForeground=true")) return "serviço ativo"
         return null
     }
@@ -153,23 +156,27 @@ object Sleeper {
         }
     }
 
-    /** Apps que estão agora a tocar (música, podcast…), pelo estado das sessões multimédia. */
-    fun playingPackages(): Set<String> {
-        val out = Shell.run("dumpsys media_session").out
-        val res = mutableSetOf<String>()
+    /**
+     * Estado das sessões multimédia: app -> está a tocar? (só as apps cujo estado se conseguiu ler).
+     * null se não foi possível ler nada.
+     */
+    fun playbackStates(): Map<String, Boolean>? {
+        val r = Shell.run("dumpsys media_session")
+        if (r.out.isBlank()) return null
+        val res = mutableMapOf<String, Boolean>()
         var cur: String? = null
         val stateRe = Regex("""PlaybackState \{state=([A-Za-z_]*)\(?(\d*)""")
-        for (raw in out.lineSequence()) {
+        for (raw in r.out.lineSequence()) {
             val t = raw.trim()
             if (t.startsWith("package=")) {
                 cur = t.removePrefix("package=").trim()
             } else if (cur != null && t.contains("PlaybackState {state=")) {
                 val m = stateRe.find(t) ?: continue
                 val name = m.groupValues[1].uppercase()
-                val num = m.groupValues[2].ifEmpty { if (name.all { it.isDigit() }) name else "" }
+                val num = m.groupValues[2]
                 val playing = num in setOf("3", "4", "5", "6", "8") ||
                     name in setOf("PLAYING", "BUFFERING", "FAST_FORWARDING", "REWINDING", "CONNECTING")
-                if (playing) res.add(cur)
+                res[cur] = (res[cur] ?: false) || playing
             }
         }
         return res

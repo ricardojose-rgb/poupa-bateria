@@ -33,6 +33,7 @@ class WatchService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val exec = Executors.newSingleThreadExecutor()
     private val tokens = HashMap<String, Any>()
+    private val lastBusy = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @Volatile private var foreground: String? = null
     @Volatile private var screenOn = true
@@ -134,10 +135,14 @@ class WatchService : AccessibilityService() {
             schedule(pkg, 5 * 60_000L)
             return
         }
-        if (Sleeper.busyReason(this, pkg) != null) {
-            schedule(pkg, PLAYING_RECHECK_MS) // está a tocar: deixa estar e volta a ver daqui a 1 min
+        val busy = Sleeper.busyReason(this, pkg)
+        if (busy != null) {
+            if (lastBusy[pkg] != busy) Sleeper.log(this, "${Sleeper.label(this, pkg)}: fica livre ($busy)")
+            lastBusy[pkg] = busy
+            schedule(pkg, PLAYING_RECHECK_MS) // ocupada: deixa estar e volta a ver daqui a 1 min
             return
         }
+        lastBusy.remove(pkg)
         Sleeper.sleep(this, pkg, if (screenOn) "saíste dela" else "ecrã desligado")
     }
 
