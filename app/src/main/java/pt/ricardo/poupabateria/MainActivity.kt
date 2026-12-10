@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
@@ -570,7 +572,9 @@ private fun SettingsTab(version: Int, onChanged: () -> Unit) {
     val grace = remember(version) { Sleeper.graceMinutes(ctx) }
     val carName = remember(version) { Sleeper.carDeviceName(ctx) }
     val log = remember(version) { Sleeper.logLines(ctx) }
+    val autoplay = remember(version) { Sleeper.carAutoplay(ctx) }
     var pick by remember { mutableStateOf(false) }
+    var pickAuto by remember { mutableStateOf(false) }
 
     val btPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) pick = true
@@ -599,7 +603,7 @@ private fun SettingsTab(version: Int, onChanged: () -> Unit) {
             Text("Carro", fontWeight = FontWeight.SemiBold)
             Text(
                 "Quando o telemóvel liga por Bluetooth a este aparelho, as apps marcadas com 🚗 ficam livres " +
-                    "(o Android Auto precisa de as poder acordar sozinho).",
+                    "e a app escolhida abre e começa a tocar sozinha.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(6.dp))
@@ -611,6 +615,28 @@ private fun SettingsTab(version: Int, onChanged: () -> Unit) {
                     if (hasBt()) pick = true else btPerm.launch(Manifest.permission.BLUETOOTH_CONNECT)
                 }) { Text("Escolher") }
             }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.PlayArrow, null, tint = Green, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Pôr a tocar ao ligar", fontSize = 14.sp)
+                    Text(
+                        autoplay?.let { Sleeper.label(ctx, it) } ?: "Nada",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(onClick = { pickAuto = true }) { Text("Mudar") }
+            }
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = {
+                val svc = WatchService.instance
+                if (svc == null) Toast.makeText(ctx, "A vigilância está desligada", Toast.LENGTH_SHORT).show()
+                else {
+                    svc.testCar()
+                    Toast.makeText(ctx, "A abrir e pôr a tocar… vê o Registo daqui a 15 s", Toast.LENGTH_LONG).show()
+                }
+            }) { Text("Testar agora (como se ligasses ao carro)") }
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.surfaceVariant)
 
             Text("Registo", fontWeight = FontWeight.SemiBold)
@@ -620,6 +646,34 @@ private fun SettingsTab(version: Int, onChanged: () -> Unit) {
             Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 1.dp))
         }
         item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    if (pickAuto) {
+        val choices = remember {
+            (Sleeper.carApps(ctx) + Sleeper.managed(ctx) + listOfNotNull(Sleeper.carAutoplay(ctx)))
+                .distinct().sortedBy { Sleeper.label(ctx, it).lowercase() }
+        }
+        AlertDialog(
+            onDismissRequest = { pickAuto = false },
+            title = { Text("Que app pôr a tocar?") },
+            text = {
+                LazyColumn {
+                    item {
+                        Text("Nada", modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { Sleeper.setCarAutoplay(ctx, null); pickAuto = false; onChanged() }
+                            .padding(vertical = 10.dp))
+                    }
+                    items(choices) { p ->
+                        Text(Sleeper.label(ctx, p), modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { Sleeper.setCarAutoplay(ctx, p); pickAuto = false; onChanged() }
+                            .padding(vertical = 10.dp))
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pickAuto = false }) { Text("Cancelar") } }
+        )
     }
 
     if (pick) {

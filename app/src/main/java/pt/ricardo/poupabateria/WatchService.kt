@@ -155,18 +155,38 @@ class WatchService : AccessibilityService() {
         return runCatching { dev?.address }.getOrNull() == car
     }
 
+    @Volatile private var lastCarOn = 0L
+
     private fun onCar(on: Boolean) {
-        Sleeper.setCarConnected(this, on)
         val apps = Sleeper.carApps(this).intersect(Sleeper.managed(this))
         if (on) {
+            // o Bluetooth às vezes liga/desliga várias vezes seguidas: ignora repetições
+            if (Sleeper.carConnected(this) && SystemClock.elapsedRealtime() - lastCarOn < 120_000) return
+            lastCarOn = SystemClock.elapsedRealtime()
+            Sleeper.setCarConnected(this, true)
             Sleeper.log(this, "Carro ligado")
-            for (p in apps) {
-                cancel(p)
-                exec.execute { if (Shell.waitReady(3000)) Sleeper.wake(this, p, "carro") }
+            for (p in apps) cancel(p)
+            exec.execute {
+                if (!Shell.waitReady(5000)) {
+                    Sleeper.log(this, "Shizuku desligado: não consegui acordar as apps do carro")
+                    return@execute
+                }
+                for (p in apps) Sleeper.wake(this, p, "carro")
+                Sleeper.carAutoplay(this)?.let { Sleeper.startPlayback(this, it) }
             }
         } else {
+            Sleeper.setCarConnected(this, false)
             Sleeper.log(this, "Carro desligado")
             for (p in apps) schedule(p, graceMs())
+        }
+    }
+
+    /** Botão "Testar" das Definições: faz o mesmo que ao ligar ao carro. */
+    fun testCar() {
+        Sleeper.log(this, "Teste do carro")
+        exec.execute {
+            if (!Shell.waitReady(5000)) return@execute
+            Sleeper.carAutoplay(this)?.let { Sleeper.startPlayback(this, it) }
         }
     }
 }

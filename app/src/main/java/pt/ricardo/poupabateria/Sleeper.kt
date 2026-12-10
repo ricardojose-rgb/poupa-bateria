@@ -82,8 +82,44 @@ object Sleeper {
 
     fun setCarApp(c: Context, pkg: String, on: Boolean) = editSet(c, K_CAR_APPS, pkg, on)
 
+    /** App que se põe a tocar ao ligar ao carro (por defeito o Finamp, se estiver instalado). */
+    fun carAutoplay(c: Context): String? {
+        val p = prefs(c)
+        if (p.contains("car_autoplay")) return p.getString("car_autoplay", null)?.takeIf { it.isNotEmpty() }
+        val finamp = CAR_DEFAULT.first()
+        return finamp.takeIf { runCatching { c.packageManager.getApplicationInfo(it, 0) }.isSuccess }
+    }
+    fun setCarAutoplay(c: Context, pkg: String?) = prefs(c).edit().putString("car_autoplay", pkg ?: "").apply()
+
+    /**
+     * Acorda a app, abre-a (uma app parada à força não responde ao "play" do carro) e manda "play".
+     * Corre na thread de trabalho.
+     */
+    fun startPlayback(c: Context, pkg: String) {
+        if (!Shell.safePkg(pkg)) return
+        val name = label(c, pkg)
+        if (audioActive(c, pkg) || playbackStates()?.get(pkg) == true) {
+            log(c, "$name: já estava a tocar")
+            return
+        }
+        wake(c, pkg, "carro")
+        val comp = c.packageManager.getLaunchIntentForPackage(pkg)?.component?.flattenToShortString()
+        if (comp != null) Shell.run("am start -n $comp") else Shell.run("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
+        // dar tempo à app para arrancar e o som do carro ficar pronto
+        for (attempt in 1..3) {
+            Thread.sleep(if (attempt == 1) 4000 else 3000)
+            Shell.run("cmd media_session dispatch play || input keyevent 126")
+            Thread.sleep(2500)
+            if (audioActive(c, pkg) || playbackStates()?.get(pkg) == true) {
+                log(c, "$name: a tocar no carro")
+                return
+            }
+        }
+        log(c, "$name: abri a app mas não começou a tocar sozinha")
+    }
+
     /** Livre agora por estar no carro? */
-    fun carFree(c: Context, pkg: String) = carConnected(c) && pkg in carApps(c)
+    fun carFree(c: Context, pkg: String) = carConnected(c) && (pkg in carApps(c) || pkg == carAutoplay(c))
 
     // ---------- gerir a lista ----------
 
@@ -148,7 +184,7 @@ object Sleeper {
     }
 
     /** Há som a sair desta app agora? (lista de leitores de áudio do sistema) */
-    private fun audioActive(c: Context, pkg: String): Boolean {
+    fun audioActive(c: Context, pkg: String): Boolean {
         val uid = runCatching { c.packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull() ?: return false
         val out = Shell.run("dumpsys audio").out
         return out.lineSequence().any { line ->
