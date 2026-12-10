@@ -50,8 +50,22 @@ class WatchService : AccessibilityService() {
                     scheduleAllAwake()
                 }
                 Intent.ACTION_SCREEN_ON -> screenOn = true
-                BluetoothDevice.ACTION_ACL_CONNECTED -> if (isCar(intent)) onCar(true)
-                BluetoothDevice.ACTION_ACL_DISCONNECTED -> if (isCar(intent)) onCar(false)
+            }
+        }
+    }
+
+    private val btReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!isCar(intent)) return
+            when (intent.action) {
+                BluetoothDevice.ACTION_ACL_CONNECTED -> onCar(true)
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> onCar(false)
+                else -> { // A2DP (som): 2 = ligado, 0 = desligado
+                    when (intent.getIntExtra("android.bluetooth.profile.extra.STATE", -1)) {
+                        2 -> onCar(true)
+                        0 -> onCar(false)
+                    }
+                }
             }
         }
     }
@@ -59,13 +73,19 @@ class WatchService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        val f = IntentFilter().apply {
+        val screen = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
+        }
+        ContextCompat.registerReceiver(this, receiver, screen, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // Os avisos do Bluetooth vêm do processo do Bluetooth (não do "sistema"): com NOT_EXPORTED
+        // nunca chegavam. São avisos protegidos, nenhuma outra app os consegue falsificar.
+        val bt = IntentFilter().apply {
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED")
         }
-        ContextCompat.registerReceiver(this, receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, btReceiver, bt, ContextCompat.RECEIVER_EXPORTED)
         // Depois de reiniciar/ligar: rever tudo daqui a pouco e depois de meia em meia hora.
         handler.postDelayed({ sweep() }, 15_000)
     }
@@ -94,6 +114,7 @@ class WatchService : AccessibilityService() {
     override fun onDestroy() {
         instance = null
         runCatching { unregisterReceiver(receiver) }
+        runCatching { unregisterReceiver(btReceiver) }
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -175,6 +196,7 @@ class WatchService : AccessibilityService() {
                 Sleeper.carAutoplay(this)?.let { Sleeper.startPlayback(this, it) }
             }
         } else {
+            if (!Sleeper.carConnected(this)) return
             Sleeper.setCarConnected(this, false)
             Sleeper.log(this, "Carro desligado")
             for (p in apps) schedule(p, graceMs())
