@@ -7,6 +7,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -32,7 +36,6 @@ class WatchService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val exec = Executors.newSingleThreadExecutor()
-    private val tokens = HashMap<String, Any>()
     private val lastBusy = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @Volatile private var foreground: String? = null
@@ -88,6 +91,7 @@ class WatchService : AccessibilityService() {
         ContextCompat.registerReceiver(this, btReceiver, bt, ContextCompat.RECEIVER_EXPORTED)
         // Depois de reiniciar/ligar: rever tudo daqui a pouco e depois de meia em meia hora.
         handler.postDelayed({ sweep() }, 15_000)
+        allowExactAlarms()
     }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
@@ -123,15 +127,45 @@ class WatchService : AccessibilityService() {
 
     private fun graceMs() = Sleeper.graceMinutes(this) * 60_000L
 
-    private fun token(pkg: String) = synchronized(tokens) { tokens.getOrPut(pkg) { Any() } }
+    private val alarms by lazy { getSystemService(AlarmManager::class.java) }
 
-    private fun cancel(pkg: String) = handler.removeCallbacksAndMessages(token(pkg))
+    private fun checkIntent(pkg: String): PendingIntent = PendingIntent.getBroadcast(
+        this, 0,
+        Intent(this, CheckReceiver::class.java)
+            .setData(Uri.parse("poupa://check/$pkg"))
+            .putExtra(CheckReceiver.EXTRA_PKG, pkg),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
-    /** Verifica esta app daqui a [delayMs] (substitui uma verificação já marcada). */
+    private fun cancel(pkg: String) = alarms.cancel(checkIntent(pkg))
+
+    /**
+     * Verifica esta app daqui a [delayMs] (substitui uma verificação já marcada).
+     * Usa um despertador do sistema: acorda o telemóvel à hora certa mesmo com o ecrã desligado
+     * (o temporizador normal parava enquanto o telemóvel dormia, e os 2 min passavam a 8 ou mais).
+     */
     fun schedule(pkg: String, delayMs: Long) {
-        val t = token(pkg)
-        handler.removeCallbacksAndMessages(t)
-        handler.postAtTime({ exec.execute { check(pkg) } }, t, SystemClock.uptimeMillis() + delayMs)
+        val pi = checkIntent(pkg)
+        alarms.cancel(pi)
+        val at = SystemClock.elapsedRealtime() + delayMs
+        val exact = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
+        if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+        else alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+    }
+
+    /** Chamado pelo despertador. [done] liberta o telemóvel para voltar a dormir. */
+    fun runCheck(pkg: String, done: () -> Unit) {
+        exec.execute {
+            try { check(pkg) } finally { done() }
+        }
+    }
+
+    /** Pede ao sistema (pelo Shizuku) licença para despertadores à hora exata. */
+    private fun allowExactAlarms() {
+        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) return
+        exec.execute {
+            if (Shell.waitReady(10_000)) Shell.run("cmd appops set $packageName SCHEDULE_EXACT_ALARM allow")
+        }
     }
 
     private fun scheduleAllAwake() {
@@ -198,7 +232,9 @@ class WatchService : AccessibilityService() {
         } else {
             if (!Sleeper.carConnected(this)) return
             Sleeper.setCarConnected(this, false)
-            Sleeper.log(this, "Carro desligado")
+            val at = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(System.currentTimeMillis() + graceMs()))
+            Sleeper.log(this, "Carro desligado (verifica às $at)")
             for (p in apps) schedule(p, graceMs())
         }
     }
