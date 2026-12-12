@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -62,6 +63,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -555,7 +557,7 @@ private fun SleepingTab(s: Status, version: Int, onChanged: () -> Unit) {
         item {
             Spacer(Modifier.height(8.dp))
             Text(
-                "🚗 azul = fica livre enquanto o telemóvel estiver ligado ao carro (escolhe o carro nas Definições). " +
+                "🚗 azul = fica livre no carro e com auscultadores Bluetooth ligados (ver Definições). " +
                     "✕ = tira da lista e a app volta ao normal.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -573,6 +575,7 @@ private fun SettingsTab(version: Int, onChanged: () -> Unit) {
     val carName = remember(version) { Sleeper.carDeviceName(ctx) }
     val log = remember(version) { Sleeper.logLines(ctx) }
     val autoplay = remember(version) { Sleeper.carAutoplay(ctx) }
+    val headphones = remember(version) { Sleeper.headphonesFree(ctx) }
     var pick by remember { mutableStateOf(false) }
     var pickAuto by remember { mutableStateOf(false) }
 
@@ -627,6 +630,20 @@ private fun SettingsTab(version: Int, onChanged: () -> Unit) {
                     )
                 }
                 OutlinedButton(onClick = { pickAuto = true }) { Text("Mudar") }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Headphones, null, tint = Blue, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Também livres com auscultadores", fontSize = 14.sp)
+                    Text(
+                        "As apps 🚗 não adormecem enquanto houver auscultadores ou coluna Bluetooth ligados, " +
+                            "para o toque de play continuar a funcionar.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = headphones, onCheckedChange = { Sleeper.setHeadphonesFree(ctx, it); onChanged() })
             }
             Spacer(Modifier.height(4.dp))
             TextButton(onClick = {

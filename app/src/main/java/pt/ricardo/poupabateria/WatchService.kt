@@ -59,7 +59,16 @@ class WatchService : AccessibilityService() {
 
     private val btReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (!isCar(intent)) return
+            if (!isCar(intent)) {
+                // auscultadores/coluna Bluetooth (não o carro)
+                if (intent.action == "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED") {
+                    when (intent.getIntExtra("android.bluetooth.profile.extra.STATE", -1)) {
+                        2 -> onHeadphones(true)
+                        0 -> onHeadphones(false)
+                    }
+                }
+                return
+            }
             when (intent.action) {
                 BluetoothDevice.ACTION_ACL_CONNECTED -> onCar(true)
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> onCar(false)
@@ -235,6 +244,21 @@ class WatchService : AccessibilityService() {
             val at = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
                 .format(java.util.Date(System.currentTimeMillis() + graceMs()))
             Sleeper.log(this, "Carro desligado (verifica às $at)")
+            for (p in apps) schedule(p, graceMs())
+        }
+    }
+
+    private fun onHeadphones(on: Boolean) {
+        if (!Sleeper.headphonesFree(this)) return
+        val apps = (Sleeper.carApps(this) + listOfNotNull(Sleeper.carAutoplay(this))).intersect(Sleeper.managed(this))
+        if (apps.isEmpty()) return
+        if (on) {
+            Sleeper.log(this, "Auscultadores Bluetooth ligados")
+            for (p in apps) cancel(p)
+            exec.execute { if (Shell.waitReady(3000)) for (p in apps) if (p in Sleeper.sleeping(this)) Sleeper.wake(this, p, "auscultadores") }
+        } else {
+            Sleeper.log(this, "Auscultadores Bluetooth desligados")
+            // o som demora um instante a sair do Bluetooth: verifica depois do tempo normal
             for (p in apps) schedule(p, graceMs())
         }
     }

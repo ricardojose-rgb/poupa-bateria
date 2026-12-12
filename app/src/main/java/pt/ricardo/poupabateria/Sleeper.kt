@@ -119,7 +119,29 @@ object Sleeper {
     }
 
     /** Livre agora por estar no carro? */
-    fun carFree(c: Context, pkg: String) = carConnected(c) && (pkg in carApps(c) || pkg == carAutoplay(c))
+    /**
+     * Livre agora? As apps marcadas com o carro ficam livres no carro e também (se a opção estiver
+     * ligada) com quaisquer auscultadores/colunas Bluetooth: uma app parada à força não responde
+     * ao toque de "play" nos auscultadores.
+     */
+    fun carFree(c: Context, pkg: String): Boolean {
+        if (pkg !in carApps(c) && pkg != carAutoplay(c)) return false
+        return carConnected(c) || (headphonesFree(c) && btAudioConnected(c))
+    }
+
+    fun headphonesFree(c: Context) = prefs(c).getBoolean("bt_free", true)
+    fun setHeadphonesFree(c: Context, on: Boolean) = prefs(c).edit().putBoolean("bt_free", on).apply()
+
+    /** Há som a sair por Bluetooth (auscultadores, coluna, carro)? Não precisa de permissões. */
+    fun btAudioConnected(c: Context): Boolean = runCatching {
+        val am = c.getSystemService(android.media.AudioManager::class.java)
+        am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any {
+            it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                (android.os.Build.VERSION.SDK_INT >= 31 &&
+                    (it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                        it.type == android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER))
+        }
+    }.getOrDefault(false)
 
     // ---------- gerir a lista ----------
 
